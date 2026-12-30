@@ -32,7 +32,7 @@ export function Login() {
       if (signState === 'Sign In') {
         await login(email, password, rememberMe);
         // Cargar el carrito del usuario desde NestJS
-        loadCartFromStorage(getUser()?._id || '');
+        await loadCartFromStorage(getUser()?._id || '');
         await loadFavoritesFromDatabase(getUser()?._id || '');
         toast.success('Inicio de sesión exitoso.');
       } else {

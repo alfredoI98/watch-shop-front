@@ -2,10 +2,11 @@ import axios from 'axios';
 import { toast } from 'react-toastify';
 const TOKEN_KEY = import.meta.env.VITE_TOKEN_KEY;
 const TOKEN_EXPIRY_KEY = import.meta.env.VITE_TOKEN_EXPIRY_KEY ?? 'token_expiry';
+const API_BASE_URL = import.meta.env.VITE_API_URL ?? '/api';
 import { getRefreshToken, getToken, logout, SessionExpiredError } from './services/auth';
 
 const api = axios.create({
-  baseURL: 'http://localhost:3000/api',
+  baseURL: API_BASE_URL,
 });
 
 let isRefreshing = false;
@@ -44,7 +45,7 @@ const refreshAccessToken = async () => {
   try {
     toast.info('Renovando sesión...', { toastId: 'refresh-session-toast' });
 
-  const response = await axios.post('http://localhost:3000/api/auth/refresh', {
+    const response = await axios.post(`${API_BASE_URL}/auth/refresh`, {
       refreshToken,
     });
 

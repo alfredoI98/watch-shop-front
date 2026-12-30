@@ -18,6 +18,7 @@ interface CartStore {
   addItem: (product: Watch, userId: string) => Promise<void>;
   changeQuantity: (productId: string, change: -1 | 1, userId: string) => Promise<void>;
   clearCart: (userId: string) => Promise<void>;
+  clearCartLocally: () => void;
   fetchUserCart: (userId: string) => Promise<void>;
 }
 
@@ -130,12 +131,31 @@ export const useCartStore = create<CartStore>()(
         }
       },
 
+      clearCartLocally: () => set({ cart: [], stockMap: {} }),
+
       // 3. Cargar carrito desde NestJS (al iniciar sesión)
       fetchUserCart: async (userId: string) => {
         const response = await api.get(`/watches/cart/${userId}`);
         const data = response.data;
         if (data?.items) {
-          set({ cart: data.items });
+          const items = data.items as CartItem[];
+          set({ cart: items });
+
+          if (items.length === 0) {
+            set({ stockMap: {} });
+            return;
+          }
+
+          const watchResponse = await api.post('/watches/ids', {
+            ids: items.map((item) => item.productId),
+          });
+          const watches = watchResponse.data as Watch[];
+          const stockMap = watches.reduce<Record<string, number>>((result, watch) => {
+            result[watch._id] = watch.stock;
+            return result;
+          }, {});
+
+          set({ stockMap });
         }
       },
     }),

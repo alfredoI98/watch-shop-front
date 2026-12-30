@@ -1,7 +1,8 @@
 import { Box, Button, IconButton, Paper, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Typography } from "@mui/material";
+import { initMercadoPago, Wallet } from '@mercadopago/sdk-react';
 import AddIcon from "@mui/icons-material/Add";
 import RemoveIcon from "@mui/icons-material/Remove";
-import ShoppingCartCheckoutIcon from "@mui/icons-material/ShoppingCartCheckout";
+import { useEffect, useState } from "react";
 import { toast } from "react-toastify";
 import { Navbar } from "../../components/Navbar/Navbar";
 import { SpinnerLoading } from "../../components/SpinnerLoading/SpinnerLoading";
@@ -10,16 +11,83 @@ import { useHook } from "./useHook";
 import rolexSubmarinerBlue from "../../assets/submariner_blue.avif";
 import { useCartStore } from "../../store/useCartStore";
 import { getUser } from "../../services/auth";
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 
 const formatPrice = (price: number) => `$${price.toLocaleString("es-MX")}`;
 
-export const ShoppingCart = () => {
-  const { isLoading, watches, idsProductsInCart } = useHook();
-  const navigate = useNavigate();
-  const changeQuantity = useCartStore((state) => state.changeQuantity);
+// Inicialización de Mercado Pago con la Public Key
+initMercadoPago('APP_USR-0e073503-6030-48c3-a8d0-d67970c32e59');
 
-  if (isLoading) {
+export const ShoppingCart = () => {
+  const {
+    isLoading,
+    watches,
+    idsProductsInCart,
+    createOrderPayment,
+    confirmApprovedPayment,
+  } = useHook();
+  const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const changeQuantity = useCartStore((state) => state.changeQuantity);
+  const clearCartLocally = useCartStore((state) => state.clearCartLocally);
+  const paymentId = searchParams.get('payment_id');
+  const paymentStatus = searchParams.get('status');
+  const [preferenceId, setPreferenceId] = useState<string | null>(null);
+  const [isCreatingPreference, setIsCreatingPreference] = useState(false);
+  const [isConfirmingPayment, setIsConfirmingPayment] = useState(
+    () => paymentStatus === 'approved' && Boolean(paymentId),
+  );
+
+  useEffect(() => {
+    if (paymentStatus !== 'approved' || !paymentId) return;
+
+    let isActive = true;
+    const confirmPayment = async () => {
+      try {
+        const result = await confirmApprovedPayment(paymentId);
+        if (!isActive) return;
+
+        if (!result.approved) {
+          toast.error('El pago todavía no aparece como aprobado.');
+          return;
+        }
+
+        clearCartLocally();
+        setPreferenceId(null);
+        toast.success('Pago aprobado. Se vació tu carrito de compras.');
+
+        const nextSearchParams = new URLSearchParams(searchParams);
+        ['payment_id', 'status', 'preference_id', 'merchant_order_id'].forEach((key) => {
+          nextSearchParams.delete(key);
+        });
+        setSearchParams(nextSearchParams, { replace: true });
+      } catch (error) {
+        if (isActive) {
+          toast.error(
+            error instanceof Error
+              ? error.message
+              : 'No se pudo confirmar el pago. Intenta nuevamente.',
+          );
+        }
+      } finally {
+        if (isActive) setIsConfirmingPayment(false);
+      }
+    };
+
+    void confirmPayment();
+    return () => {
+      isActive = false;
+    };
+  }, [
+    clearCartLocally,
+    confirmApprovedPayment,
+    paymentId,
+    paymentStatus,
+    searchParams,
+    setSearchParams,
+  ]);
+
+  if (isLoading || isConfirmingPayment) {
     return <SpinnerLoading />;
   }
 
@@ -37,6 +105,26 @@ export const ShoppingCart = () => {
     };
   });
   const totalToPay = cartRows.reduce((total, row) => total + row.total, 0);
+
+  const handleCreatePreference = async () => {
+    setIsCreatingPreference(true);
+    setPreferenceId(null);
+
+    try {
+      const id = await createOrderPayment(
+        cartRows.map(({ watch, price, quantity }) => ({
+          title: watch.name,
+          unit_price: price,
+          quantity,
+        })),
+      );
+      setPreferenceId(id);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "No se pudo iniciar el pago. Intenta nuevamente.");
+    } finally {
+      setIsCreatingPreference(false);
+    }
+  };
 
   return (
     <>
@@ -88,7 +176,10 @@ export const ShoppingCart = () => {
                           <IconButton
                             aria-label={`Restar una unidad de ${watch.name}`}
                             size="small"
-                            onClick={() => changeQuantity(watch._id, -1, getUser()?._id ?? "")}
+                            onClick={() => {
+                              setPreferenceId(null);
+                              void changeQuantity(watch._id, -1, getUser()?._id ?? "");
+                            }}
                           >
                             <RemoveIcon fontSize="small" />
                           </IconButton>
@@ -98,7 +189,10 @@ export const ShoppingCart = () => {
                           <IconButton
                             aria-label={`Agregar una unidad de ${watch.name}`}
                             size="small"
-                            onClick={() => changeQuantity(watch._id, 1, getUser()?._id ?? "")}
+                            onClick={() => {
+                              setPreferenceId(null);
+                              void changeQuantity(watch._id, 1, getUser()?._id ?? "");
+                            }}
                           >
                             <AddIcon fontSize="small" />
                           </IconButton>
@@ -131,15 +225,26 @@ export const ShoppingCart = () => {
                   {formatPrice(totalToPay)}
                 </Typography>
               </Box>
-              <Button
-                variant="contained"
-                size="large"
-                endIcon={<ShoppingCartCheckoutIcon />}
-                onClick={() => toast.info("La integración del proceso de pago aún no está configurada.")}
-                sx={{ px: 4, py: 1.5 }}
-              >
-                Proceder a pagar
-              </Button>
+              <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
+                {preferenceId ? (
+                  <div style={{ width: '300px' }}>
+                    <Wallet initialization={{ preferenceId }} />
+                  </div>
+                ) : (
+                  <>
+                    <p>Haz clic en el botón para generar tu pago.</p>
+                    <Button
+                      variant="contained"
+                      size="large"
+                      onClick={handleCreatePreference}
+                      disabled={isCreatingPreference || cartRows.length === 0}
+                      sx={{ px: 4, py: 1.5 }}
+                    >
+                      {isCreatingPreference ? "Generando pago..." : "Proceder a pagar"}
+                    </Button>
+                  </>
+                )}
+              </div>
             </Paper>
           </>
         )}
